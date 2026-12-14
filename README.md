@@ -52,16 +52,16 @@
 
 ```mermaid
 flowchart LR
-  SCHED[每日定时 / 开机补跑 / 自动重试] --> NE[拉取网易云每日推荐]
-  NE --> DIRECT[1. 用户本区检索\n自动适配本区语言]
-  DIRECT -->|命中| VERIFY[v5 证据评估 & 消歧\nBalanced / High Recall\nExplicit / Clean]
-  DIRECT -->|非母语区未命中| PIVOT[2. 母语区 ISRC 枢纽\nCN / TW / JP / KR]
-  PIVOT -->|拿到官方 ISRC| ISRC[3. 回用户本区\nfilter&#91;isrc&#93; 换取可播放 ID]
+  SCHED["每日定时 / 开机补跑 / 自动重试"] --> NE["拉取网易云每日推荐"]
+  NE --> DIRECT["1. 用户本区检索\n自动适配本区语言"]
+  DIRECT -->|命中| VERIFY["v5 证据评估 & 消歧\nBalanced / High Recall\nExplicit / Clean"]
+  DIRECT -->|非母语区未命中| PIVOT["2. 母语区 ISRC 枢纽\nCN / TW / JP / KR"]
+  PIVOT -->|拿到官方 ISRC| ISRC["3. 回用户本区\n按 ISRC 换取可播放 ID"]
   ISRC -->|本区有版权| VERIFY
-  ISRC -->|本区无返回| UNAVAIL[标记: 当前地区无版权]
-  VERIFY -->|确认唯一录音| PL[写入今日 Apple Music 歌单]
-  PL --> RET[按策略整理旧歌单\n合并归档 / 留7天 / 留当天 / 全保留]
-  VERIFY -->|仍未确定| TOP3[返回 Top 3 候选\n面板一键手动确认]
+  ISRC -->|本区无返回| UNAVAIL["标记：当前地区无版权"]
+  VERIFY -->|确认唯一录音| PL["写入今日 Apple Music 歌单"]
+  PL --> RET["按策略整理旧歌单\n合并归档 / 留7天 / 留当天 / 全保留"]
+  VERIFY -->|仍未确定| TOP3["返回 Top 3 候选\n面板一键手动确认"]
 ```
 
 ---
