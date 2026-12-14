@@ -1,0 +1,21 @@
+{
+  "name": "netease-apple-sync",
+  "version": "1.0.0",
+  "description": "Sync NetEase Cloud Music daily recommendations and playlists to Apple Music with a configurable v5 matching engine and universal multi-storefront ISRC pivot.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/start.js",
+    "start:server": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/*.test.js",
+    "check": "node --check src/server.js && node --check src/matcher/engine.js && node --check public/app.js"
+  },
+  "dependencies": {
+    "NeteaseCloudMusicApi": "^4.30.0",
+    "playwright": "^1.50.0"
+  }
+}

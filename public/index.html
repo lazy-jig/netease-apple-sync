@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NetEase Apple Sync · 每日推荐自动同步</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">♪</div>
+        <div>
+          <div class="brand-title">
+            <h1>NetEase Apple Sync</h1>
+            <span class="badge">v5 引擎</span>
+            <span id="demoBadge" class="badge badge-soft" hidden>演示预览</span>
+          </div>
+          <p class="muted">配好即忘 · 网易云每日推荐自动同步至 Apple Music · 支持跨区 ISRC 枢纽</p>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="themeBtn" class="btn" type="button">深色模式</button>
+        <button id="refreshBtn" class="btn" type="button">刷新</button>
+        <button id="syncBtn" class="btn btn-primary" type="button">立即同步</button>
+      </div>
+    </header>
+
+    <section class="stats">
+      <div class="stat">
+        <span class="stat-label">网易云音乐</span>
+        <strong id="neteaseStat" class="stat-value">未连接</strong>
+        <small id="neteaseSub" class="stat-sub">扫码即可长期保持</small>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Apple Music</span>
+        <strong id="appleStat" class="stat-value">未连接</strong>
+        <small id="appleSub" class="stat-sub">自动识别账号地区</small>
+      </div>
+      <div class="stat">
+        <span class="stat-label">上次同步命中</span>
+        <strong id="summaryStat" class="stat-value">-</strong>
+        <small id="summarySub" class="stat-sub">等待首次运行</small>
+      </div>
+      <div class="stat">
+        <span class="stat-label">下次自动同步</span>
+        <strong id="nextRunStat" class="stat-value">已暂停</strong>
+        <small id="nextRunSub" class="stat-sub">Asia/Shanghai</small>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>自动每日同步与歌单整理</h2>
+          <p class="muted">设置后每天按时自动导入并按规则整理歌单，无需人工值守，修改即时生效</p>
+        </div>
+        <span id="scheduleSaved" class="pill pill-good" hidden>已保存</span>
+      </div>
+
+      <div class="grid-3">
+        <label class="field">
+          <span>每日自动同步</span>
+          <select id="scheduleEnabledSelect">
+            <option value="on">已开启（全自动每日导入）</option>
+            <option value="off">已暂停（仅手动触发）</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>每日执行时间</span>
+          <input id="scheduleTimeInput" type="time" value="06:30">
+        </label>
+        <label class="field">
+          <span>错过时间开机自动补跑</span>
+          <select id="catchUpSelect">
+            <option value="on">自动补跑（推荐 · 失败最多重试 3 次）</option>
+            <option value="off">仅在设定时间触发</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="sub-block">
+        <div class="sub-label">歌单保留与整理方式</div>
+        <div class="retention-grid" id="retentionGrid" role="radiogroup" aria-label="歌单保留与整理方式">
+          <button type="button" class="retention-card" data-retention="archive_daily" role="radio" aria-checked="true">
+            <div class="retention-head"><strong>合并至历史归档</strong><span class="pill">推荐</span></div>
+            <p>保留当天独立歌单，往日歌单先去重合并入「历史归档」核对无误后再清理</p>
+          </button>
+          <button type="button" class="retention-card" data-retention="keep_7_days" role="radio" aria-checked="false">
+            <div class="retention-head"><strong>只保留近 7 天</strong></div>
+            <p>滚动保留最近 7 天每日歌单，自动清理超过 7 天的旧每日歌单</p>
+          </button>
+          <button type="button" class="retention-card" data-retention="keep_today" role="radio" aria-checked="false">
+            <div class="retention-head"><strong>只保留当天歌单</strong></div>
+            <p>曲库极简，每次新的一天导入成功后自动清理前一天的每日歌单</p>
+          </button>
+          <button type="button" class="retention-card" data-retention="keep_all" role="radio" aria-checked="false">
+            <div class="retention-head"><strong>全部保留不清理</strong></div>
+            <p>每天生成独立日期歌单并永久保留，不做归档或删除</p>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>匹配策略（v5 跨区引擎）</h2>
+          <p id="storefrontNote" class="muted">自动适配国区 / 土区 / 美区 / 日区 / 港区等不同 Storefront</p>
+        </div>
+        <span id="strategySaved" class="pill pill-good" hidden>已保存</span>
+      </div>
+      <div class="grid-3">
+        <label class="field">
+          <span>策略模式</span>
+          <select id="modeSelect">
+            <option value="balanced">精准优先（推荐 · 严防翻唱/错版）</option>
+            <option value="high_recall">高召回模式（放宽 Edit 与时长容差）</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Explicit / Clean 消歧偏好</span>
+          <select id="explicitSelect">
+            <option value="explicit">优先原版 (Explicit)</option>
+            <option value="clean">优先洁净版 (Clean)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>跨区 ISRC 枢纽（中/日/韩自动桥接）</span>
+          <select id="crossSelect">
+            <option value="on">自动启用（推荐 · 兼容各区曲库）</option>
+            <option value="off">仅限当前地区检索</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <div class="two-col">
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>今日同步结果与未匹配处理</h2>
+            <p id="statusMsg" class="muted">读取中…</p>
+          </div>
+          <div class="actions">
+            <a id="playlistLink" class="pill" hidden target="_blank" rel="noopener">今日歌单</a>
+            <a id="archiveLink" class="pill" hidden target="_blank" rel="noopener">历史归档</a>
+          </div>
+        </div>
+        <ul id="unmatchedList" class="unmatched-list"></ul>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>最近运行记录</h2>
+            <p class="muted">展示近期自动与手动导入的命中率与整理策略</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th>触发方式</th>
+                <th>命中</th>
+                <th>整理策略</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="historyTable"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>账号连接</h2>
+          <p class="muted">登录凭证仅加密/隔离保存在本地服务器 data 目录，不经过第三方</p>
+        </div>
+      </div>
+      <div class="row">
+        <div><strong>网易云音乐</strong><p class="muted">使用网易云 App 扫码登录，用于拉取每日推荐歌曲与歌手别名。</p></div>
+        <button id="neteaseQrBtn" class="btn" type="button">扫码登录</button>
+      </div>
+      <div id="qrBox" hidden class="qr-box">
+        <img id="qrImg" alt="网易云登录二维码">
+        <p id="qrMsg" class="muted"></p>
+      </div>
+      <div class="row">
+        <div><strong>Apple Music</strong><p id="appleConnNote" class="muted">支持网页远程登录自动识别地区，也可通过环境变量提供官方 Token。</p></div>
+        <button id="appleLoginBtn" class="btn" type="button">登录 Apple Music</button>
+      </div>
+      <div id="applePanel" hidden class="apple-panel">
+        <div id="remoteStage" class="remote-stage" tabindex="0"><img id="appleScreen" alt="Apple Music 登录画面"></div>
+        <div class="actions">
+          <input id="remoteInput" type="password" placeholder="输入文本发送至选中框">
+          <button id="remoteSendBtn" class="btn" type="button">发送</button>
+          <button id="appleFinishBtn" class="btn btn-primary" type="button">已完成登录</button>
+          <button id="appleCloseBtn" class="btn" type="button">关闭</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
