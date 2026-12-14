@@ -5,13 +5,16 @@
 [![Docker](https://img.shields.io/badge/Docker-Compose%20Ready-171717.svg)](./docker-compose.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/lazy-jig/netease-apple-sync?style=flat&color=171717)](https://github.com/lazy-jig/netease-apple-sync/stargazers)
 
-配好即忘的自托管 **网易云音乐 → Apple Music** 每日推荐全自动同步工具：内置 **可视化每日定时调度 + 4 种歌单保留/归档策略 + v5 跨区 ISRC 匹配引擎**，纯 Node.js 零 Python 依赖，支持 Docker 一键部署。
+配好即忘的自托管 **网易云音乐 → Apple Music** 每日推荐全自动同步与 **任意歌单迁移** 工具：内置 **可视化每日定时调度 + 4 种歌单保留/归档策略 + 任意歌单断点续传迁移 + v5 跨区 ISRC 匹配引擎**，纯 Node.js 零 Python 依赖，支持 Docker 一键部署。
 
-> Set-and-forget self-hosted daily recommendation sync from NetEase Cloud Music to Apple Music, featuring a visual auto-scheduler, 4 playlist retention modes, and a configurable v5 matching engine with universal cross-storefront ISRC pivot.
+> Set-and-forget self-hosted daily recommendation sync & arbitrary playlist transfer from NetEase Cloud Music to Apple Music, featuring a visual auto-scheduler, 4 playlist retention modes, resumable playlist transfer, and a configurable v5 matching engine with universal cross-storefront ISRC pivot.
 
 ---
 
 ## 界面预览 / Screenshots
+
+### 任意歌单迁移 · 个人歌单下拉 / 粘贴链接、断点续传与候选一键补录
+![Playlist Transfer](./docs/screenshots/playlist-transfer.png)
 
 ### 浅色总览 · 自动任务、4 种歌单整理策略与 v5 匹配策略
 ![Dashboard Light](./docs/screenshots/dashboard-light.png)
@@ -26,6 +29,10 @@
 
 ## 核心特性 / Highlights
 
+- **任意网易云歌单迁移导入（v1.1 新增）**
+  - 支持直接从已登录网易云账号下拉选择歌单（含「我喜欢的音乐」、自建与收藏歌单），或粘贴任意公开网易云歌单链接 / ID，通过 `/playlist/track/all` 自动分页拉取大歌单。
+  - 目标支持 **新建 Apple Music 歌单**（可自定义名称）或 **追加到已有歌单**（自动去重不删原歌，安全跳过 Apple Music 已下架变灰曲目）。
+  - 完整复用 **v5 跨区 ISRC 引擎**，带实时进度条、随时停止、断点续传台账，未匹配曲目支持 Top 3 候选一键保存并直接补录进目标歌单。
 - **配好即忘 · 每日全自动同步**
   - Web 面板可视化开关自动同步、自由设置每日执行时间（写入 `config.json` 即时生效，无需改 `.env` 重启）、实时展示下次自动同步时间与最近运行记录。
   - **开机补跑 & 自动重试**：服务重启若错过当天时间点支持自动补跑；遇到 Apple Music 临时限流或网络波动自动退避重试（最多 3 次）。

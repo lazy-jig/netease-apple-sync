@@ -226,17 +226,34 @@ export class AppleService {
 
   async getPlaylistTrackIds(playlistId) {
     const ids = new Set();
-    let next = `/v1/me/library/playlists/${playlistId}/tracks?limit=100`;
-    for (let page = 0; page < 20 && next; page++) {
+    let next = `/v1/me/library/playlists/${playlistId}/tracks?include=catalog&limit=100`;
+    for (let page = 0; page < 30 && next; page++) {
       const data = await this.apiRequest('GET', next, { ok404: true });
       if (!data) break;
       for (const item of data.data || []) {
-        const catalogId = item?.attributes?.playParams?.catalogId || item?.id;
-        if (catalogId) ids.add(String(catalogId));
+        const catalogId =
+          item?.attributes?.playParams?.catalogId ||
+          item?.relationships?.catalog?.data?.[0]?.id ||
+          (/^\d+$/.test(String(item?.id || '')) ? item.id : null);
+        // Safely skip delisted/grayed-out Apple Music library tracks (i.xxxx with no catalogId)
+        if (catalogId && /^\d+$/.test(String(catalogId))) {
+          ids.add(String(catalogId));
+        }
       }
       next = data.next || null;
     }
     return ids;
+  }
+
+  async listSimplePlaylists() {
+    const raw = await this.listLibraryPlaylists();
+    return raw
+      .filter((p) => /^p\.[\w.-]+$/.test(String(p?.id || '')))
+      .map((p) => ({
+        id: String(p.id),
+        name: String(p?.attributes?.name || p.id),
+        canEdit: p?.attributes?.canEdit !== false,
+      }));
   }
 
   async addTracksToPlaylist(playlistId, songIds) {

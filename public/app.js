@@ -3,6 +3,7 @@ let csrfToken = '';
 let qrTimer = null;
 let screenTimer = null;
 let currentRetention = 'archive_daily';
+let playlistsLoaded = false;
 
 const RETENTION_LABELS = {
   archive_daily: '合并归档',
@@ -58,6 +59,138 @@ function selectRetentionUI(mode) {
   });
 }
 
+function switchTab(tab) {
+  const isTransfer = tab === 'transfer';
+  $('tabDaily').hidden = isTransfer;
+  $('tabTransfer').hidden = !isTransfer;
+  $('tabDailyBtn').classList.toggle('active', !isTransfer);
+  $('tabDailyBtn').setAttribute('aria-selected', String(!isTransfer));
+  $('tabTransferBtn').classList.toggle('active', isTransfer);
+  $('tabTransferBtn').setAttribute('aria-selected', String(isTransfer));
+  if (isTransfer && !playlistsLoaded) {
+    void loadPlaylists();
+  }
+}
+
+function renderUnmatched(listEl, songs, targetPlaylistId = '') {
+  listEl.replaceChildren();
+  for (const song of songs || []) {
+    const li = document.createElement('li');
+    const isUnavail = Boolean(song.audit?.regionUnavailable);
+    const pillClass = isUnavail ? 'pill pill-warn' : 'pill';
+    const tagText = isUnavail ? '当前地区无版权' : '未自动匹配';
+    const head = document.createElement('div');
+    head.className = 'unmatched-head';
+    head.innerHTML = `<div><strong>${escapeHtml(song.title)}</strong><span class="muted"> · ${escapeHtml(song.artist)}</span></div><span class="${pillClass}">${tagText}</span>`;
+    li.append(head);
+
+    const cands = song.audit?.candidates || [];
+    if (cands.length) {
+      const box = document.createElement('div');
+      box.className = 'cand-list';
+      for (const c of cands) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-sm';
+        btn.textContent = `选用并补录：${c.name} — ${c.artist}`;
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            const r = await api('/api/manual-match', {
+              method: 'POST',
+              body: JSON.stringify({
+                songId: song.id,
+                appleId: c.id,
+                name: c.name,
+                artist: c.artist,
+                playlistId: targetPlaylistId || '',
+              }),
+            });
+            btn.textContent = r.backfilled ? '已保存并补录进歌单' : '已保存映射';
+            btn.classList.add('btn-good');
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = `失败：${err.message}`;
+          }
+        };
+        box.append(btn);
+      }
+      li.append(box);
+    }
+    listEl.append(li);
+  }
+}
+
+function renderTransfer(tr) {
+  if (!tr) return;
+  const running = Boolean(tr.running);
+  $('startTransferBtn').disabled = running;
+  $('startTransferBtn').textContent = running ? '导入进行中…' : '开始导入歌单';
+  $('cancelTransferBtn').hidden = !running;
+
+  const p = tr.progress;
+  const pBox = $('transferProgressBox');
+  if (running && p) {
+    pBox.hidden = false;
+    const pct = p.total > 0 ? Math.min(100, Math.round((p.current * 100) / p.total)) : 0;
+    $('transferProgressMsg').textContent = p.message || '正在处理…';
+    $('transferProgressPct').textContent = p.total > 0 ? `${p.current} / ${p.total} (${pct}%)` : '读取中';
+    $('transferProgressFill').style.width = `${pct}%`;
+  } else {
+    pBox.hidden = true;
+  }
+
+  const last = tr.lastTransfer;
+  const link = $('transferPlaylistLink');
+  if (!last) {
+    $('transferResultMsg').textContent = '还没有歌单迁移记录。选择歌单或粘贴链接后点击「开始导入歌单」。';
+    link.hidden = true;
+    $('transferUnmatchedList').replaceChildren();
+  } else if (last.error) {
+    $('transferResultMsg').textContent = `导入未完成：${last.error}`;
+    link.hidden = true;
+    $('transferUnmatchedList').replaceChildren();
+  } else {
+    const rate = last.total ? Math.round((last.matched * 100) / last.total) : 0;
+    const statusText = last.status === 'cancelled' ? '已中止（已匹配曲目已缓存，下次可续传）' : `命中 ${last.matched} / ${last.total} 首（${rate}%），新写入 ${last.added} 首`;
+    $('transferResultMsg').textContent = `《${last.sourceName}》：${statusText}`;
+    if (last.playlist?.id) {
+      link.href = `https://music.apple.com/library/playlist/${encodeURIComponent(last.playlist.id)}`;
+      link.hidden = false;
+    } else {
+      link.hidden = true;
+    }
+    const ul = $('transferUnmatchedList');
+    renderUnmatched(ul, last.unmatched || [], last.playlist?.id || '');
+    if (!(last.unmatched || []).length && last.status !== 'cancelled') {
+      const empty = document.createElement('li');
+      empty.className = 'empty-item';
+      empty.textContent = '该歌单全部曲目已匹配完成，无待处理歌曲。';
+      ul.append(empty);
+    }
+  }
+
+  const tbody = $('transferHistoryTable');
+  tbody.replaceChildren();
+  const history = tr.history || [];
+  if (!history.length) {
+    tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">暂无迁移记录</td></tr>';
+  } else {
+    for (const h of history.slice(0, 8)) {
+      const row = document.createElement('tr');
+      const ok = h.status === 'completed' || h.status === 'partial_success';
+      const label = h.status === 'completed' ? '全部命中' : h.status === 'partial_success' ? '已导入' : h.status === 'cancelled' ? '已中止' : '失败';
+      row.innerHTML = `
+        <td class="title-cell">${escapeHtml(h.sourceName)}</td>
+        <td class="mono">${h.matched} / ${h.total}</td>
+        <td class="mono">+${h.added ?? 0}</td>
+        <td><span class="pill ${ok ? 'pill-good' : 'pill-warn'}">${label}</span></td>
+      `;
+      tbody.append(row);
+    }
+  }
+}
+
 function renderState(state) {
   if (state.csrfToken) csrfToken = state.csrfToken;
   const cfg = state.config || {};
@@ -66,7 +199,7 @@ function renderState(state) {
 
   $('demoBadge').hidden = !cfg.demoMode;
   $('neteaseStat').textContent = cfg.neteaseLoggedIn ? (cfg.neteaseNickname || '已连接') : '未连接';
-  $('neteaseSub').textContent = cfg.neteaseLoggedIn ? '凭证有效 · 自动获取每日推荐' : '点击下方扫码登录';
+  $('neteaseSub').textContent = cfg.neteaseLoggedIn ? '凭证有效 · 自动获取日推与歌单' : '点击下方扫码登录';
 
   const sf = (apple.storefront || '').toUpperCase();
   $('appleStat').textContent = apple.authorized ? `已连接${sf ? ' · ' + sf : ''}` : '未连接';
@@ -89,15 +222,13 @@ function renderState(state) {
     : '开启后自动按时导入';
 
   $('syncBtn').disabled = Boolean(state.running);
-  $('syncBtn').textContent = state.running ? '同步中…' : '立即同步';
+  $('syncBtn').textContent = state.running ? '同步中…' : '立即同步今日推荐';
 
-  // Schedule controls
   $('scheduleEnabledSelect').value = sched.enabled === false ? 'off' : 'on';
   $('scheduleTimeInput').value = `${pad2(sched.hour ?? 6)}:${pad2(sched.minute ?? 30)}`;
   $('catchUpSelect').value = sched.catchUpOnStart === false ? 'off' : 'on';
   selectRetentionUI(sched.retentionMode || 'archive_daily');
 
-  // Strategy controls
   const m = cfg.matching || {};
   $('modeSelect').value = m.mode === 'high_recall' ? 'high_recall' : 'balanced';
   $('explicitSelect').value = m.explicitPreference === 'clean' ? 'clean' : 'explicit';
@@ -106,7 +237,6 @@ function renderState(state) {
     $('storefrontNote').textContent = `当前 Apple Music 地区：${sf} · 修改策略即时生效，无需重启`;
   }
 
-  // Sync result summary
   const run = state.lastRun;
   const ret = run?.retention;
   const retText = ret?.archivePlaylist?.trackCount
@@ -118,7 +248,7 @@ function renderState(state) {
   $('statusMsg').textContent = state.running
     ? (state.progress || '正在同步中…')
     : !run
-      ? '尚未执行同步，点击右上角「立即同步」或等待定时任务触发。'
+      ? '尚未执行同步，点击右上角「立即同步今日推荐」或等待定时任务触发。'
       : run.error
         ? `同步未完成：${run.error}`
         : `${run.date} 已导入 ${state.summary?.matched || 0} / ${state.summary?.total || 0} 首${retText}`;
@@ -140,52 +270,15 @@ function renderState(state) {
     archLink.hidden = true;
   }
 
-  // Unmatched list with region-unavailable badge and Top-3 quick confirm
   const list = $('unmatchedList');
-  list.replaceChildren();
-  const failedSongs = run?.failed || [];
-  if (!failedSongs.length && run && !run.error) {
+  renderUnmatched(list, run?.failed || [], run?.playlist?.id || '');
+  if (!(run?.failed || []).length && run && !run.error) {
     const empty = document.createElement('li');
     empty.className = 'empty-item';
     empty.textContent = '今日推荐全部命中，无待处理歌曲。';
     list.append(empty);
   }
-  for (const song of failedSongs) {
-    const li = document.createElement('li');
-    const isUnavail = Boolean(song.audit?.regionUnavailable);
-    const pillClass = isUnavail ? 'pill pill-warn' : 'pill';
-    const tagText = isUnavail ? '当前地区无版权' : '未自动匹配';
-    const head = document.createElement('div');
-    head.className = 'unmatched-head';
-    head.innerHTML = `<div><strong>${escapeHtml(song.title)}</strong><span class="muted"> · ${escapeHtml(song.artist)}</span></div><span class="${pillClass}">${tagText}</span>`;
-    li.append(head);
 
-    const cands = song.audit?.candidates || [];
-    if (cands.length) {
-      const box = document.createElement('div');
-      box.className = 'cand-list';
-      for (const c of cands) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn btn-sm';
-        btn.textContent = `选用：${c.name} — ${c.artist}`;
-        btn.onclick = async () => {
-          btn.disabled = true;
-          await api('/api/manual-match', {
-            method: 'POST',
-            body: JSON.stringify({ songId: song.id, appleId: c.id, name: c.name, artist: c.artist }),
-          });
-          btn.textContent = '已保存映射';
-          btn.classList.add('btn-good');
-        };
-        box.append(btn);
-      }
-      li.append(box);
-    }
-    list.append(li);
-  }
-
-  // History table
   const tbody = $('historyTable');
   tbody.replaceChildren();
   const history = state.history || [];
@@ -208,9 +301,34 @@ function renderState(state) {
     }
   }
 
+  if (state.transfer) renderTransfer(state.transfer);
+
   $('applePanel').hidden = !apple.loginActive;
   if (apple.loginActive) startScreen();
   else stopScreen();
+}
+
+async function loadPlaylists() {
+  playlistsLoaded = true;
+  const [neRes, apRes] = await Promise.allSettled([api('/api/netease/playlists'), api('/api/apple/playlists')]);
+
+  const neSel = $('neteasePlaylistSelect');
+  neSel.replaceChildren();
+  neSel.append(new Option('请选择我的网易云歌单（或在右侧粘贴链接）', ''));
+  if (neRes.status === 'fulfilled') {
+    for (const pl of neRes.value.playlists || []) {
+      neSel.append(new Option(`${pl.name}（${pl.trackCount} 首）`, pl.id));
+    }
+  }
+
+  const apSel = $('applePlaylistSelect');
+  apSel.replaceChildren();
+  apSel.append(new Option('请选择目标 Apple Music 歌单', ''));
+  if (apRes.status === 'fulfilled') {
+    for (const pl of apRes.value.playlists || []) {
+      if (pl.canEdit !== false) apSel.append(new Option(pl.name, pl.id));
+    }
+  }
 }
 
 async function loadStatus() {
@@ -249,6 +367,50 @@ async function saveStrategy() {
   setTimeout(() => { $('strategySaved').hidden = true; }, 2200);
 }
 
+// Tab switching
+document.querySelectorAll('.tab-btn').forEach((btn) =>
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab)),
+);
+
+// Target mode toggle (create vs append)
+$('targetModeSelect').addEventListener('change', () => {
+  const append = $('targetModeSelect').value === 'append';
+  $('targetNameField').hidden = append;
+  $('targetPlaylistField').hidden = !append;
+});
+
+$('reloadPlaylistsBtn').addEventListener('click', () => void loadPlaylists());
+
+$('startTransferBtn').addEventListener('click', async () => {
+  const sourceInput = $('neteaseUrlInput').value.trim() || $('neteasePlaylistSelect').value;
+  if (!sourceInput) {
+    $('transferHint').textContent = '请先选择一个网易云歌单，或粘贴有效的网易云歌单链接 / ID';
+    return;
+  }
+  const targetMode = $('targetModeSelect').value;
+  const targetName = $('targetNameInput').value.trim();
+  const targetPlaylistId = $('applePlaylistSelect').value;
+  if (targetMode === 'append' && !targetPlaylistId) {
+    $('transferHint').textContent = '请选择要追加的目标 Apple Music 歌单';
+    return;
+  }
+  try {
+    await api('/api/transfer/start', {
+      method: 'POST',
+      body: JSON.stringify({ sourceInput, targetMode, targetName, targetPlaylistId }),
+    });
+    $('transferHint').textContent = '已提交迁移任务，正在执行…';
+    renderTransfer(await api('/api/transfer/status'));
+  } catch (err) {
+    $('transferHint').textContent = err.message;
+  }
+});
+
+$('cancelTransferBtn').addEventListener('click', async () => {
+  await api('/api/transfer/cancel', { method: 'POST', body: '{}' });
+  $('transferHint').textContent = '正在停止当前迁移任务…';
+});
+
 ['scheduleEnabledSelect', 'scheduleTimeInput', 'catchUpSelect'].forEach((id) =>
   $(id).addEventListener('change', () => void saveSchedule()),
 );
@@ -259,19 +421,20 @@ document.querySelectorAll('#retentionGrid .retention-card').forEach((btn) =>
   $(id).addEventListener('change', () => void saveStrategy()),
 );
 
-$('refreshBtn').addEventListener('click', () => void loadStatus());
+$('refreshBtn').addEventListener('click', () => {
+  void loadStatus();
+  if (!$('tabTransfer').hidden) void loadPlaylists();
+});
 $('syncBtn').addEventListener('click', async () => {
   await api('/api/sync', { method: 'POST', body: '{}' });
   await loadStatus();
 });
 
-// Theme toggle (light / dark)
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   $('themeBtn').textContent = theme === 'dark' ? '浅色模式' : '深色模式';
 }
-const savedTheme = localStorage.getItem('nas_theme') || 'light';
-applyTheme(savedTheme);
+applyTheme(localStorage.getItem('nas_theme') || 'light');
 $('themeBtn').addEventListener('click', () => {
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   localStorage.setItem('nas_theme', next);
@@ -289,6 +452,7 @@ $('neteaseQrBtn').addEventListener('click', async () => {
     if (r.code === 803) {
       clearInterval(qrTimer);
       $('qrMsg').textContent = '登录成功';
+      playlistsLoaded = false;
       await loadStatus();
     } else if (r.code === 800) {
       clearInterval(qrTimer);
@@ -309,7 +473,7 @@ function stopScreen() {
 }
 
 $('appleLoginBtn').addEventListener('click', async () => { await api('/api/apple/login', { method: 'POST', body: '{}' }); await loadStatus(); });
-$('appleFinishBtn').addEventListener('click', async () => { await api('/api/apple/finish', { method: 'POST', body: '{}' }); await loadStatus(); });
+$('appleFinishBtn').addEventListener('click', async () => { await api('/api/apple/finish', { method: 'POST', body: '{}' }); playlistsLoaded = false; await loadStatus(); });
 $('appleCloseBtn').addEventListener('click', async () => { await api('/api/apple/close', { method: 'POST', body: '{}' }); await loadStatus(); });
 $('remoteStage').addEventListener('click', (e) => {
   const r = $('appleScreen').getBoundingClientRect();
@@ -324,5 +488,6 @@ $('remoteSendBtn').addEventListener('click', () => {
 const es = new EventSource('/api/events');
 es.addEventListener('state', (e) => renderState(JSON.parse(e.data)));
 es.addEventListener('progress', (e) => { $('statusMsg').textContent = JSON.parse(e.data).message; });
+es.addEventListener('transfer', (e) => renderTransfer(JSON.parse(e.data)));
 
 void loadStatus();

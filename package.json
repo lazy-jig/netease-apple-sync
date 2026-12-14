@@ -1,7 +1,7 @@
 {
   "name": "netease-apple-sync",
-  "version": "1.0.0",
-  "description": "Sync NetEase Cloud Music daily recommendations and playlists to Apple Music with a configurable v5 matching engine and universal multi-storefront ISRC pivot.",
+  "version": "1.1.0",
+  "description": "Self-hosted NetEase Cloud Music to Apple Music daily sync & arbitrary playlist transfer with a configurable v5 cross-storefront ISRC matcher, visual auto-scheduler, and 4-mode playlist retention.",
   "license": "MIT",
   "type": "module",
   "engines": {

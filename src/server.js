@@ -1,5 +1,5 @@
 /**
- * Standalone HTTP server & daily auto-scheduler for netease-apple-sync.
+ * Standalone HTTP server, daily auto-scheduler, and arbitrary playlist transfer service.
  */
 import http from 'node:http';
 import path from 'node:path';
@@ -8,9 +8,10 @@ import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { normalizeOptions, MATCHER_REVISION } from './matcher/index.js';
-import { createNeteaseClient } from './services/netease.js';
+import { createNeteaseClient, parseNeteasePlaylistId } from './services/netease.js';
 import { AppleService } from './services/apple.js';
 import { localDateString, runDailyImport } from './services/importer.js';
+import { runPlaylistTransfer } from './services/transfer.js';
 import {
   computeNextRunAt,
   evaluateScheduleTick,
@@ -29,13 +30,17 @@ const timeZone = process.env.TZ || 'Asia/Shanghai';
 
 const configPath = path.join(dataDir, 'config.json');
 const statePath = path.join(dataDir, 'state.json');
+const transferStatePath = path.join(dataDir, 'transfer-state.json');
 const aliasCachePath = path.join(dataDir, 'artist-aliases.json');
 const manualPath = path.join(dataDir, 'manual-matches.json');
 const importsDir = path.join(dataDir, 'imports');
+const transfersDir = path.join(dataDir, 'transfers');
 
 const csrfToken = randomUUID();
 const sseClients = new Set();
 let activeRun = null;
+let activeTransfer = null;
+let activeTransferAbort = null;
 
 async function readJson(file, fallback) {
   try {
@@ -78,6 +83,55 @@ async function loadConfig() {
   };
 }
 
+function buildDemoTransferState() {
+  return {
+    running: false,
+    progress: null,
+    lastTransfer: {
+      sourceId: '88240192',
+      sourceName: '深夜写代码循环 · R&B / Hip-Hop',
+      status: 'partial_success',
+      total: 86,
+      matched: 81,
+      added: 81,
+      skippedExisting: 0,
+      playlist: { id: 'p.demo-transfer', name: '深夜写代码循环 · R&B / Hip-Hop' },
+      finishedAt: new Date(Date.now() - 180000).toISOString(),
+      unmatched: [
+        {
+          id: '3001',
+          title: '富士山下（粤语现场版）',
+          artist: '陈奕迅',
+          audit: {
+            reason: 'not_available_in_storefront',
+            regionUnavailable: true,
+            pivotStorefront: 'cn',
+            candidates: [],
+          },
+        },
+        {
+          id: '3002',
+          title: 'Starboy (Kygo Remix)',
+          artist: 'The Weeknd / Daft Punk',
+          audit: {
+            reason: 'unmatched',
+            regionUnavailable: false,
+            candidates: [
+              { id: '1440871397', name: 'Starboy (feat. Daft Punk)', artist: 'The Weeknd', album: 'Starboy', durationMs: 230453, score: 0.92 },
+              { id: '1440871401', name: 'Starboy (Kygo Remix) [feat. Daft Punk]', artist: 'The Weeknd', album: 'Starboy (Remixes)', durationMs: 244100, score: 0.89 },
+            ],
+          },
+        },
+      ],
+    },
+    history: [
+      { sourceId: '88240192', sourceName: '深夜写代码循环 · R&B / Hip-Hop', targetName: '深夜写代码循环 · R&B / Hip-Hop', matched: 81, total: 86, added: 81, status: 'partial_success', finishedAt: new Date(Date.now() - 180000).toISOString() },
+      { sourceId: '10094521', sourceName: '我喜欢的音乐', targetName: '网易云红心迁移', matched: 214, total: 228, added: 196, status: 'partial_success', finishedAt: '2026-12-12T14:22:10.000Z' },
+      { sourceId: '77412098', sourceName: '开车必听华语经典', targetName: '开车必听华语经典', matched: 48, total: 48, added: 48, status: 'completed', finishedAt: '2026-12-10T09:15:40.000Z' },
+    ],
+  };
+}
+
 function buildDemoState(cfg) {
   const today = localDateString(new Date(), timeZone);
   return {
@@ -107,12 +161,7 @@ function buildDemoState(cfg) {
           id: '2001',
           title: '晴天（独立翻唱 Demo）',
           artist: 'Indie Cover Artist',
-          audit: {
-            reason: 'not_available_in_storefront',
-            regionUnavailable: true,
-            pivotStorefront: 'cn',
-            candidates: [],
-          },
+          audit: { reason: 'not_available_in_storefront', regionUnavailable: true, pivotStorefront: 'cn', candidates: [] },
         },
         {
           id: '2002',
@@ -174,6 +223,13 @@ const defaultState = {
   history: [],
 };
 
+const defaultTransferState = {
+  running: false,
+  progress: null,
+  lastTransfer: null,
+  history: [],
+};
+
 function broadcast(event, payload) {
   const chunk = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
   for (const res of sseClients) {
@@ -200,6 +256,7 @@ async function parseBody(req) {
 }
 
 await mkdir(importsDir, { recursive: true });
+await mkdir(transfersDir, { recursive: true });
 const initialCfg = await loadConfig();
 const appleService = new AppleService({
   dataDir,
@@ -313,6 +370,103 @@ async function runSync({ reason = 'manual' } = {}) {
   return activeRun;
 }
 
+async function startTransfer({ sourceInput, targetMode = 'create', targetName = '', targetPlaylistId = '' } = {}) {
+  if (demoMode) {
+    return buildDemoTransferState();
+  }
+  if (activeTransfer) throw new Error('已有歌单迁移任务正在运行，请等待完成或先停止当前任务');
+  const sourceId = parseNeteasePlaylistId(sourceInput);
+  if (!sourceId) throw new Error('请从列表选择网易云歌单，或粘贴有效的网易云歌单链接 / ID');
+
+  const controller = new AbortController();
+  activeTransferAbort = controller;
+
+  activeTransfer = (async () => {
+    const prev = await readJson(transferStatePath, defaultTransferState);
+    const live = {
+      ...prev,
+      running: true,
+      progress: { phase: 'loading', current: 0, total: 0, matched: 0, unmatched: 0, message: '正在拉取网易云歌单曲目…' },
+    };
+    await writeJson(transferStatePath, live);
+    broadcast('transfer', live);
+
+    try {
+      const cfg = await loadConfig();
+      if (!appleService.isAuthorized()) throw new Error('请先连接 Apple Music');
+      const netease = createNeteaseClient({ baseUrl: cfg.neteaseApiBaseUrl, cookie: cfg.neteaseCookie });
+      const aliasCache = await readJson(aliasCachePath, {});
+      const sourcePlaylist = await netease.getPlaylistWithTracks(sourceId, { aliasCache });
+      await writeJson(aliasCachePath, aliasCache);
+
+      const ledgerPath = path.join(transfersDir, `${sourcePlaylist.id}.json`);
+      const manualMap = await readJson(manualPath, {});
+      const result = await runPlaylistTransfer({
+        sourcePlaylist,
+        targetMode: targetMode === 'append' ? 'append' : 'create',
+        targetName: String(targetName || '').trim(),
+        targetPlaylistId: String(targetPlaylistId || '').trim(),
+        appleService,
+        matchingOptions: cfg.matching,
+        manualMap,
+        loadLedger: () => readJson(ledgerPath, null),
+        saveLedger: (v) => writeJson(ledgerPath, v),
+        signal: controller.signal,
+        onProgress: (p) => {
+          live.progress = p;
+          broadcast('transfer', live);
+        },
+      });
+
+      const finishedAt = new Date().toISOString();
+      const historyItem = {
+        sourceId: result.sourceId,
+        sourceName: result.sourceName,
+        targetName: result.playlist?.name || targetName || result.sourceName,
+        matched: result.matched,
+        total: result.total,
+        added: result.added,
+        status: result.status,
+        finishedAt,
+      };
+      const done = {
+        running: false,
+        progress: null,
+        lastTransfer: { ...result, finishedAt },
+        history: [historyItem, ...(prev.history || []).filter((h) => !(h.sourceId === result.sourceId && h.finishedAt === finishedAt))].slice(0, 15),
+      };
+      await writeJson(transferStatePath, done);
+      broadcast('transfer', done);
+      return done;
+    } catch (error) {
+      const failed = {
+        ...prev,
+        running: false,
+        progress: null,
+        lastTransfer: {
+          sourceId,
+          sourceName: targetName || `歌单 ${sourceId}`,
+          status: 'failed',
+          error: error.message,
+          total: 0,
+          matched: 0,
+          added: 0,
+          unmatched: [],
+          finishedAt: new Date().toISOString(),
+        },
+      };
+      await writeJson(transferStatePath, failed);
+      broadcast('transfer', failed);
+      return failed;
+    } finally {
+      activeTransfer = null;
+      activeTransferAbort = null;
+    }
+  })();
+
+  return activeTransfer;
+}
+
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -335,11 +489,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/status') {
       const cfg = await loadConfig();
       const state = demoMode ? buildDemoState(cfg) : await readJson(statePath, defaultState);
+      const transfer = demoMode ? buildDemoTransferState() : await readJson(transferStatePath, defaultTransferState);
       const nextRunAt = computeNextRunAt(new Date(), cfg.schedule, state.lastScheduledDate || '', timeZone);
       sendJson(res, 200, {
         ...state,
         running: Boolean(activeRun),
         nextRunAt,
+        transfer: { ...transfer, running: Boolean(activeTransfer) },
         csrfToken,
         config: redactConfig(cfg, appleService),
       });
@@ -383,6 +539,70 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === 'GET' && url.pathname === '/api/netease/playlists') {
+      if (demoMode) {
+        sendJson(res, 200, {
+          playlists: [
+            { id: '10094521', name: '我喜欢的音乐', trackCount: 228, owned: true },
+            { id: '88240192', name: '深夜写代码循环 · R&B / Hip-Hop', trackCount: 86, owned: true },
+            { id: '77412098', name: '开车必听华语经典', trackCount: 48, owned: true },
+            { id: '55192044', name: '日系 City Pop 精选', trackCount: 64, owned: false },
+          ],
+        });
+        return;
+      }
+      const cfg = await loadConfig();
+      if (!cfg.neteaseCookie) {
+        sendJson(res, 200, { playlists: [] });
+        return;
+      }
+      const netease = createNeteaseClient({ baseUrl: cfg.neteaseApiBaseUrl, cookie: cfg.neteaseCookie });
+      sendJson(res, 200, { playlists: await netease.getUserPlaylists() });
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/apple/playlists') {
+      if (demoMode) {
+        sendJson(res, 200, {
+          playlists: [
+            { id: 'p.demo-archive', name: '网易云每日推荐 · 历史归档', canEdit: true },
+            { id: 'p.demo-transfer', name: '深夜写代码循环 · R&B / Hip-Hop', canEdit: true },
+            { id: 'p.demo-drive', name: '通勤车载歌单', canEdit: true },
+          ],
+        });
+        return;
+      }
+      if (!appleService.isAuthorized()) {
+        sendJson(res, 200, { playlists: [] });
+        return;
+      }
+      sendJson(res, 200, { playlists: await appleService.listSimplePlaylists() });
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/transfer/status') {
+      const transfer = demoMode ? buildDemoTransferState() : await readJson(transferStatePath, defaultTransferState);
+      sendJson(res, 200, { ...transfer, running: Boolean(activeTransfer) });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/transfer/start') {
+      const body = await parseBody(req);
+      if (demoMode) {
+        sendJson(res, 202, { accepted: true, demo: true });
+        return;
+      }
+      void startTransfer(body).catch(() => {});
+      sendJson(res, 202, { accepted: true });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/transfer/cancel') {
+      activeTransferAbort?.abort();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
     if (req.method === 'POST' && url.pathname === '/api/manual-match') {
       const body = await parseBody(req);
       const songId = String(body.songId || '');
@@ -394,7 +614,18 @@ const server = http.createServer(async (req, res) => {
       const manual = await readJson(manualPath, {});
       manual[songId] = { id: appleId, name: String(body.name || ''), artist: String(body.artist || ''), updatedAt: new Date().toISOString() };
       await writeJson(manualPath, manual);
-      sendJson(res, 200, { ok: true });
+
+      // Optional one-click immediate backfill into the target Apple Music playlist
+      let backfilled = false;
+      const playlistId = String(body.playlistId || '');
+      if (!demoMode && /^p\.[\w.-]+$/.test(playlistId) && appleService.isAuthorized()) {
+        const existing = await appleService.getPlaylistTrackIds(playlistId);
+        if (!existing.has(appleId)) {
+          await appleService.addTracksToPlaylist(playlistId, [appleId]);
+        }
+        backfilled = true;
+      }
+      sendJson(res, 200, { ok: true, backfilled });
       return;
     }
 

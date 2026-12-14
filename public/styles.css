@@ -133,6 +133,79 @@ h2 { margin: 0 0 0.2rem; font-size: 1.05rem; letter-spacing: -0.01em; }
   flex-wrap: wrap;
 }
 
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+@media (max-width: 780px) {
+  .grid-2 { grid-template-columns: 1fr; }
+}
+
+.tab-bar {
+  display: inline-flex;
+  gap: 0.35rem;
+  padding: 0.3rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  width: fit-content;
+}
+.tab-btn {
+  padding: 0.48rem 1.15rem;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.tab-btn:hover { color: var(--ink); }
+.tab-btn.active { background: var(--accent); color: var(--accent-ink); }
+.tab-panel { display: grid; gap: 1.2rem; }
+
+.transfer-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 1.1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.progress-box {
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+.progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.84rem;
+  margin-bottom: 0.5rem;
+}
+.progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+.title-cell { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+
 .grid-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -153,7 +226,7 @@ h2 { margin: 0 0 0.2rem; font-size: 1.05rem; letter-spacing: -0.01em; }
 
 .field { display: grid; gap: 0.4rem; font-size: 0.86rem; font-weight: 500; }
 
-select, input[type="time"], input[type="password"] {
+select, input[type="time"], input[type="password"], input[type="text"] {
   width: 100%;
   padding: 0.52rem 0.7rem;
   border-radius: 10px;
